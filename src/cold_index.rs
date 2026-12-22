@@ -440,57 +440,75 @@ impl HuskStore {
         Ok(())
     }
 
-    /// Merge every segment into a single fresh one, dropping tombstones and
-    /// shadowed (older-duplicate) values, then delete the merged-away files. This is
-    /// the garbage collection that keeps deletes from growing the store forever.
-    /// Crash-safe: the merged segment gets the highest sequence number and is written
-    /// (atomically) before any old file is removed, so a crash mid-compaction leaves
-    /// the merged data shadowing the old, never a gap. The memtable is flushed first.
+    /// Compact older segments without allowing a partially cleaned-up store
+    /// to resurrect deleted keys. The first replacement retains tombstones.
+    /// On Unix they are reclaimed only after the old unlinks are synced.
     pub fn compact(&mut self) -> io::Result<()> {
+        self.compact_with_remove(|path| std::fs::remove_file(path))
+    }
+
+    fn compact_with_remove(
+        &mut self,
+        mut remove: impl FnMut(&Path) -> io::Result<()>,
+    ) -> io::Result<()> {
         self.flush()?;
         if self.segments.len() < 2 {
             return Ok(());
         }
-        // Replay oldest→newest so a newer write overwrites an older, and a tombstone
-        // removes the key outright.
-        let mut live: std::collections::BTreeMap<String, Vec<u8>> = Default::default();
+        let mut latest = std::collections::BTreeMap::new();
         for seg in &self.segments {
-            for (k, raw) in seg.records()? {
-                match decode_value(&raw) {
-                    Some(Some(v)) => {
-                        live.insert(k, v);
-                    }
-                    Some(None) => {
-                        live.remove(&k);
-                    }
-                    None => {}
+            for (key, raw) in seg.records()? {
+                if let Some(value) = decode_value(&raw) {
+                    latest.insert(key, value);
                 }
             }
         }
-        let old_paths: Vec<PathBuf> = self
-            .segments
+        let old_count = self.segments.len();
+        self.publish_compaction(&latest)?;
+        // Keep the remaining handles on error. The new segment shadows every
+        // old key, including tombstones, in both this process and on reopen.
+        let mut removed = 0;
+        let cleanup = (|| {
+            for seg in &self.segments[..old_count] {
+                remove(seg.path())?;
+                removed += 1;
+            }
+            Ok::<(), io::Error>(())
+        })();
+        self.segments.drain(..removed);
+        cleanup?;
+
+        #[cfg(unix)]
+        if latest.values().any(Option::is_none) {
+            // Unlinks must reach durable storage before dropping tombstones.
+            std::fs::File::open(&self.dir)?.sync_all()?;
+            latest.retain(|_, value| value.is_some());
+            if !latest.is_empty() {
+                self.publish_compaction(&latest)?;
+            }
+            remove(self.segments[0].path())?;
+            self.segments.remove(0);
+            std::fs::File::open(&self.dir)?.sync_all()?;
+        }
+        Ok(())
+    }
+
+    fn publish_compaction(
+        &mut self,
+        records: &std::collections::BTreeMap<String, Option<Vec<u8>>>,
+    ) -> io::Result<()> {
+        let encoded: Vec<_> = records
             .iter()
-            .map(|s| s.path().to_path_buf())
+            .map(|(key, value)| (key.as_str(), encode_value(value.as_deref())))
             .collect();
-        let mut new_segments = Vec::new();
-        if !live.is_empty() {
-            let encoded: Vec<(String, Vec<u8>)> = live
-                .iter()
-                .map(|(k, v)| (k.clone(), encode_value(Some(v))))
-                .collect();
-            let path = self.dir.join(format!("seg-{:020}", self.next_seq));
-            let recs: Vec<(&str, &[u8])> = encoded
-                .iter()
-                .map(|(k, v)| (k.as_str(), v.as_slice()))
-                .collect();
-            write_segment(&path, &recs)?;
-            new_segments.push(Segment::open(&path)?);
-            self.next_seq += 1;
-        }
-        self.segments = new_segments;
-        for p in old_paths {
-            let _ = std::fs::remove_file(p);
-        }
+        let refs: Vec<_> = encoded
+            .iter()
+            .map(|(key, value)| (*key, value.as_slice()))
+            .collect();
+        let path = self.dir.join(format!("seg-{:020}", self.next_seq));
+        write_segment(&path, &refs)?;
+        self.segments.push(Segment::open(&path)?);
+        self.next_seq += 1;
         Ok(())
     }
 
@@ -566,6 +584,66 @@ impl HuskStore {
         // ~key + 8-byte offset per sparse entry (keys are short ids).
         let sparse: usize = self.segments.iter().map(|s| s.sparse_len() * 48).sum();
         buffer + sparse + self.cache.borrow().resident_bytes()
+    }
+}
+
+#[cfg(all(test, unix))]
+mod compaction_recovery_tests {
+    use super::*;
+
+    #[test]
+    fn compaction_cleanup_failure_reopens_with_same_live_entries() {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "ccos_compaction_cleanup_{}_{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&base).unwrap();
+
+        for all_deleted in [false, true] {
+            for fail_at in 0..5 {
+                let dir = base.join(format!("{all_deleted}-{fail_at}"));
+                let mut store = HuskStore::open(&dir, 10, 2).unwrap();
+                store.put("gone", b"v1".to_vec()).unwrap();
+                store.put("keep", b"v1".to_vec()).unwrap();
+                store.flush().unwrap();
+                store.put("keep", b"v2".to_vec()).unwrap();
+                store.flush().unwrap();
+                store.delete("gone").unwrap();
+                if all_deleted {
+                    store.delete("keep").unwrap();
+                }
+                store.flush().unwrap();
+                let expected = store.live_entries().unwrap();
+                let mut calls = 0;
+                let result = store.compact_with_remove(|path| {
+                    let i = calls;
+                    calls += 1;
+                    if i == fail_at {
+                        return Err(io::Error::other("injected cleanup failure"));
+                    }
+                    std::fs::remove_file(path)
+                });
+                assert_eq!(result.is_err(), fail_at < 4);
+                assert_eq!(store.live_entries().unwrap(), expected);
+                assert_eq!(store.get("gone").unwrap(), None);
+                drop(store);
+
+                let mut reopened = HuskStore::open(&dir, 10, 2).unwrap();
+                assert_eq!(reopened.live_entries().unwrap(), expected);
+                reopened.compact().unwrap();
+                drop(reopened);
+                let final_store = HuskStore::open(&dir, 10, 2).unwrap();
+                assert_eq!(final_store.live_entries().unwrap(), expected);
+                assert_eq!(final_store.get("gone").unwrap(), None);
+                assert_eq!(final_store.scan_prefix("").unwrap(), expected);
+                drop(final_store);
+            }
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
 
