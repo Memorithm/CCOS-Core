@@ -1,7 +1,7 @@
 schema_version: 1
 kind: ccos_core_ecosystem_agent_roadmap
 status: active
-last_updated: "2026-09-15"
+last_updated: "2026-12-26"
 repository: Memorithm/CCOS-Core
 intended_consumer: autonomous_coding_agent
 merge_policy: never_merge_this_file_to_default_branch_unless_user_explicitly_requests
@@ -244,3 +244,21 @@ audit_global_remediation_mem08_2026_10_13:
   limits:
     - scanner_portability_is_qualified_on_the_existing_Linux_rustix_contract
     - Enterprise_product_overlays_remain_consumer_owned
+
+method_resolution_selective_sync_2026_12_26:
+  event: "Selective sync of the method resolution example and measurement note"
+  owner_repository: "Memorithm/CCOS-Core"
+  owner_pr: 41
+  owner_candidate: "7ac2bbbed50c5cba46c98f200f3a5fff0f70df6d"
+  owner_merge: "ac148ad257e5ffdfee475dc20304752d5b01cf0b"
+  consumer_repository: "Memorithm/CCOS-Enterprise"
+  consumer_pr: 328
+  consumer_candidate: "65539b4f5f5fa346868c8d2cbde2f53ba609d3af"
+  consumer_merge: "f866a94bc11541974f5fad3c1911b0779c7014db"
+  consumer_manifest: "core/UPSTREAM_CCOS_METHOD_CRUX.json"
+  whole_Core_sync: false
+  consumer_tree: "d0eef32ef00fcde81c327c8ac6dd0f8f0695d2b9"
+  owner_tree: "317e7cfd214660e4f1fb72f600745c9d8912fce3"
+  reviewed_files: ["examples/method_crux.rs","docs/MEASUREMENT_method_crux.md"]
+  reciprocal_sync: {"source":"Memorithm/CCOS-Enterprise","commit":"529939ee850b0cb3233b478e1f9f732a3099e8dd","files":["core/src/postmortem.rs","core/tests/dependency_wire_compat.rs"]}
+  checks: {"method_crux_expected_edges":4,"method_crux_unexpected_edges":0,"negative_controls":["trait_object","generic_receiver"],"core_pr_runs":[52007778313,52007778341,52007778346,52007778353],"enterprise_pr_runs":[52008155821,52008155828,52008155829,52008155831,52008155832,52008155835,52008155841,52008155856,52008155860,52008155875]}
