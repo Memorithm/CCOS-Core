@@ -103,6 +103,9 @@ jobs:
               --skip license::tests::slh_dsa --skip ed25519_verifier_rejects_a_slh_dsa \
               --skip detect_dispatches_on_the_scheme_tag
           fi
+      - name: Resolve the four concrete method calls and reject both ambiguous receivers
+        if: matrix.profile == 'debug'
+        run: cargo run --locked --example method_crux
       - name: doctests
         run: cargo test --doc --all-features --locked
 

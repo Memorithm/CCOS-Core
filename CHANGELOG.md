@@ -42,6 +42,9 @@ adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Count the resolved constructor chain in `method_crux`. Keep both ambiguous
+  receivers as negative controls and run the example in CI.
+
 - **`util::write_durable` no longer latches a transient I/O error into a
   permanent one** — the temp sibling was named `<path>.tmp.<pid>`, opened with
   `create_new`, and removed by no error path. Any failure between creating it
