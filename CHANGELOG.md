@@ -42,6 +42,10 @@ adhere to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Refresh the audited dependency set and replace the unmaintained timestamp
+  dependency with Jiff. Preserve RFC 3339 export precision and test the
+  license signature wire format against the public RFC 8032 vector.
+
 - Count the resolved constructor chain in `method_crux`. Keep both ambiguous
   receivers as negative controls and run the example in CI.
 
