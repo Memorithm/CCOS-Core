@@ -138,4 +138,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - name: Check documentation without optional features enabled
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --locked
       - run: cargo doc --no-deps --all-features --locked

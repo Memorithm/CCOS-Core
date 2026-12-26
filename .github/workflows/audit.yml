@@ -16,7 +16,8 @@ env:
 jobs:
   supply-chain:
     name: dependency + license + SBOM
-    runs-on: [self-hosted, Linux, X64, memorithm-ci, dell-general, ci-light, trusted-main]
+    # PR branches run on hosted runners. Reserve the trusted pool for main and schedules.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || fromJSON('["self-hosted","Linux","X64","memorithm-ci","dell-general","ci-light","trusted-main"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
