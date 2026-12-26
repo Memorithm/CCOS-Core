@@ -18,12 +18,16 @@ jobs:
     name: dependency + license + SBOM
     # PR branches run on hosted runners. Reserve the trusted pool for main and schedules.
     runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-24.04' || fromJSON('["self-hosted","Linux","X64","memorithm-ci","dell-general","ci-light","trusted-main"]') }}
+    # Use stable for the audit tools only. The product stays on Rust 1.89.
+    env:
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: cargo deny (advisories, licenses, bans, sources)
         run: |
-          cargo install cargo-deny --locked
+          rustc --version --verbose
+          cargo install cargo-deny --version 0.22.3 --locked
           cargo deny check
       - name: SBOM
         run: |
